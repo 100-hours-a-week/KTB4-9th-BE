@@ -43,12 +43,31 @@ public class BattleResultSaveService {
 
         Boolean allCorrect = true;
 
+        // 채점 결과에 포함된 제출 id 목록 생성
+        List<Long> submissionIds = gradingResults.stream()
+                .map(GradingResult::submissionId)
+                .toList();
+
+        // 답안 3개를 한 번에 조회
+        List<BattleSubmission> battleSubmissions = battleSubmissionRepository.findAllById(submissionIds);
+
+        if (battleSubmissions.size() != submissionIds.size()) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "Battle_Submission_not_found");
+        }
+
+        Map<Long, BattleSubmission> submissionById = new HashMap<>();
+
+        for (BattleSubmission battleSubmission : battleSubmissions) {
+            submissionById.put(battleSubmission.getBattleSubmissionId(), battleSubmission);
+        }
+
         // 개별 정답 기록
         for(GradingResult gradingResult : gradingResults){
-            // 제출 id 있는지 확인
-            BattleSubmission battleSubmission = battleSubmissionRepository.findById(gradingResult.submissionId()).orElseThrow(
-                    () -> new BusinessException(HttpStatus.NOT_FOUND, "Battle_Submission_not_found")
-            );
+            BattleSubmission battleSubmission = submissionById.get(gradingResult.submissionId());
+
+            if (battleSubmission == null) {
+                throw new BusinessException(HttpStatus.NOT_FOUND, "Battle_Submission_not_found");
+            }
 
             if(gradingResult.correct()){
                 battleSubmission.answerCorrect();
