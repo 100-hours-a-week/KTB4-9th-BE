@@ -11,6 +11,8 @@ import com.cosmos.cosmos_backend.dailyBattle.repository.BattleParticipationRepos
 import com.cosmos.cosmos_backend.dailyBattle.repository.BattleSubmissionRepository;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -18,9 +20,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class BattleGradingService {
 
     private final BattleParticipationRepository battleParticipationRepository;
@@ -32,6 +36,11 @@ public class BattleGradingService {
     private final BattleResultSaveService battleResultSaveService;
 
     private final Clock clock;
+
+    // 부하테스트를 위한 Consumer 채점 내부 구간 측정 시작
+    @Value("${loadtest.metrics.enabled:false}")
+    private boolean loadTestMetricsEnabled;
+    // 부하테스트를 위한 Consumer 채점 내부 구간 측정 끝
 
 
     // 작업 선점 트랜잭션
@@ -81,6 +90,9 @@ public class BattleGradingService {
     // 채점 메소드
     public void battleGrade(Long participationId, UUID leaseToken) {
 
+        // 부하테스트를 위한 Consumer 채점 내부 구간 측정 시작
+        long gradingDetailStartedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+
         // 유저 제출 정보 가져오기
         List<BattleSubmission> userSubmissions = battleSubmissionRepository.findByParticipation_participationId(participationId);
 
@@ -92,6 +104,8 @@ public class BattleGradingService {
             caseIds.add(battleSubmission.getBattleCase().getCaseId());
         }
 
+        long submissionReadCompletedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+
         // BattleCase 리스트로 한 번에 조회
         List<BattleCase> battleCases = battleCaseRepository.findAllByCaseIds(caseIds);
 
@@ -101,6 +115,8 @@ public class BattleGradingService {
         for(BattleCase battleCase : battleCases){
             answerMap.put(battleCase.getCaseId(), battleCase);
         }
+
+        long caseReadCompletedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
 
         // 정답 확인 후 결과 담기
         List<GradingResult> gradingResults = new ArrayList<>();
@@ -124,16 +140,32 @@ public class BattleGradingService {
             }
         }
 
-        // 채점 결과 저장
-        BattleParticipation battleParticipation = battleParticipationRepository.findById(participationId).orElseThrow(() -> new BusinessException(
-                HttpStatus.NOT_FOUND, "Battle_Participation_not_found"
-        ));
+        long gradingComputeCompletedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+
+        // 가지고 있는 participationId 사용
+        long participationReadCompletedAtNanos = gradingComputeCompletedAtNanos;
 
         battleResultSaveService.saveGradedResult(
-                battleParticipation.getParticipationId(),
+                participationId,
                 leaseToken,
                 gradingResults
         );
+
+        if (loadTestMetricsEnabled) {
+            long resultSaveCompletedAtNanos = System.nanoTime();
+
+            log.info(
+                    "LOADTEST_BATTLE_GRADING_DETAIL participationId={} submissionReadMicros={} caseReadMicros={} gradingComputeMicros={} participationReadMicros={} resultSaveMicros={} totalMicros={}",
+                    participationId,
+                    TimeUnit.NANOSECONDS.toMicros(submissionReadCompletedAtNanos - gradingDetailStartedAtNanos),
+                    TimeUnit.NANOSECONDS.toMicros(caseReadCompletedAtNanos - submissionReadCompletedAtNanos),
+                    TimeUnit.NANOSECONDS.toMicros(gradingComputeCompletedAtNanos - caseReadCompletedAtNanos),
+                    TimeUnit.NANOSECONDS.toMicros(participationReadCompletedAtNanos - gradingComputeCompletedAtNanos),
+                    TimeUnit.NANOSECONDS.toMicros(resultSaveCompletedAtNanos - participationReadCompletedAtNanos),
+                    TimeUnit.NANOSECONDS.toMicros(resultSaveCompletedAtNanos - gradingDetailStartedAtNanos)
+            );
+        }
+        // 부하테스트를 위한 Consumer 채점 내부 구간 측정 끝
     }
 
     // 채점 재시도 횟수 증가
