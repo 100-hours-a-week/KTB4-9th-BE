@@ -25,6 +25,13 @@ import java.util.concurrent.ScheduledFuture;
         havingValue = "false",
         matchIfMissing = true
 )
+// 로컬 부하테스트에서 Outbox Publisher만 독립적으로 비활성화
+@ConditionalOnProperty(
+        prefix = "app.outbox-publisher",
+        name = "enabled",
+        havingValue = "true",
+        matchIfMissing = true
+)
 public class OutboxPublisherScheduler {
 
     private final Clock clock;

@@ -7,10 +7,12 @@ import com.cosmos.cosmos_backend.dailyBattle.domain.BattleAnswerPayload;
 import com.cosmos.cosmos_backend.dailyBattle.service.BattleGradingService;
 import com.cosmos.cosmos_backend.global.config.RabbitMqConfig;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Component;
 import com.rabbitmq.client.Channel;
@@ -19,6 +21,7 @@ import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -26,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 @ConditionalOnProperty(
         prefix = "app.worker",
         name = "enabled",
@@ -39,6 +43,13 @@ public class BattleGradingConsumer {
 
     private final RabbitTemplate rabbitTemplate;
 
+    // 부하테스트를 위한 Consumer 처리 구간 측정 시작
+    private final Clock clock;
+
+    @Value("${loadtest.metrics.enabled:false}")
+    private boolean loadTestMetricsEnabled;
+    // 부하테스트를 위한 Consumer 처리 구간 측정 끝
+
     // GRADING_QUEUE(채점큐) 구독 + RabbitMQ 메시지 수신
     @RabbitListener(queues = RabbitMqConfig.GRADING_QUEUE, ackMode = "MANUAL")
     public void battleGradingMessageReceive(
@@ -50,6 +61,9 @@ public class BattleGradingConsumer {
             // 재시도 큐 횟수
             @Header(name = "x-death", required = false) List<Map<String, Object>> retryCount
     ) throws IOException {
+
+        // 부하테스트를 위한 Consumer 처리 구간 측정 시작
+        long consumerStartedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
 
         long redeliveryCount = deliveryCount == null ? 0 : deliveryCount;
 
@@ -76,6 +90,8 @@ public class BattleGradingConsumer {
         // 채점 작업 선점
         GradingConsumerPreemptResult preemptResult;
 
+        long preemptStartedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+
         // DB 오류는 nack → 재시도 큐로
         try {
             preemptResult  = gradingPreemptService.preemptGradingTask(battleAnswerPayload.participationId());
@@ -86,6 +102,9 @@ public class BattleGradingConsumer {
             return;
         }
 
+        long preemptCompletedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+        // 부하테스트를 위한 Consumer 처리 구간 측정 끝
+
         GradingPreemptStatus preemptStatus = preemptResult.gradingPreemptStatus();
 
 
@@ -94,9 +113,13 @@ public class BattleGradingConsumer {
         // 선점 성공 → 기존 BattleGradingService를 이용해 채점
         if (preemptStatus == GradingPreemptStatus.PREEMPTED) {
 
+            // 부하테스트를 위한 Consumer 처리 구간 측정 시작
+            long gradingStartedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+
             try {
                 battleGradingService.battleGrade(
                         preemptResult.participationId(),
+                        battleAnswerPayload.battleId(),
                         preemptResult.leaseToken()
                 );
             } catch (Exception exception) {
@@ -107,7 +130,26 @@ public class BattleGradingConsumer {
                 return;
             }
 
+            long gradingCompletedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+            long gradingCompletedAtEpochMilli = loadTestMetricsEnabled ? clock.millis() : 0L;
+            long ackStartedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
+
             channel.basicAck(deliveryTag, false);
+
+            if (loadTestMetricsEnabled) {
+                long ackCompletedAtNanos = System.nanoTime();
+
+                log.info(
+                        "LOADTEST_BATTLE_GRADING_COMPLETED participationId={} completedAtEpochMilli={} preemptMicros={} gradingMicros={} ackMicros={} totalMicros={}",
+                        preemptResult.participationId(),
+                        gradingCompletedAtEpochMilli,
+                        TimeUnit.NANOSECONDS.toMicros(preemptCompletedAtNanos - preemptStartedAtNanos),
+                        TimeUnit.NANOSECONDS.toMicros(gradingCompletedAtNanos - gradingStartedAtNanos),
+                        TimeUnit.NANOSECONDS.toMicros(ackCompletedAtNanos - ackStartedAtNanos),
+                        TimeUnit.NANOSECONDS.toMicros(ackCompletedAtNanos - consumerStartedAtNanos)
+                );
+            }
+            // 부하테스트를 위한 Consumer 처리 구간 측정 끝
             
             return;
         }

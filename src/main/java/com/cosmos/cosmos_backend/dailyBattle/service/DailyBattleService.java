@@ -34,7 +34,7 @@ public class DailyBattleService {
 
     private final BattleParticipationRepository battleParticipationRepository;
 
-    private final BattleSubmissionBulkRepository battleSubmissionBulkRepository;
+    private final BattleSubmissionRepository battleSubmissionRepository;
 
     private final Clock clock;
 
@@ -275,8 +275,11 @@ public class DailyBattleService {
         // 5. 제출 답안 3개 저장
         List<DailyBattleSubmissionRequestDto.Answer> userAnswers = battleSubmissionRequest.userAnswers();
 
-        // 다중 행 INSERT용 리스트
-        List<BattleSubmissionBulkRepository.SubmissionRow> submissionRows = new ArrayList<>();
+        // 다중 행 INSERT용 답안 id 리스트
+        List<Long> battleCaseIds = new ArrayList<>();
+
+        // 다중 행 INSERT용 제출 답안 리스트
+        List<String> submittedOutputs = new ArrayList<>();
 
         // 아웃 박스 저장용 리스트
         List<BattleAnswerPayload.UserAnswer> outboxUserAnswers = new ArrayList<>();
@@ -303,28 +306,28 @@ public class DailyBattleService {
                 );
             }
 
-            // 5-2. 다중 행 INSERT에 사용할 답안 데이터 생성
-            BattleSubmissionBulkRepository.SubmissionRow submissionRow =
-                    new BattleSubmissionBulkRepository.SubmissionRow(
-                            battleCaseId,
-                            answer.userAnswer()
-                    );
-
             BattleAnswerPayload.UserAnswer userAnswer = new BattleAnswerPayload.UserAnswer(
                     answer.caseNum(),
                     answer.userAnswer()
             );
 
             // 5-3. 저장 리스트에 추가
-            submissionRows.add(submissionRow);
+            battleCaseIds.add(battleCaseId);
+
+            submittedOutputs.add(answer.userAnswer());
 
             outboxUserAnswers.add(userAnswer);
         }
 
         // 5-4. 답안 3개를 하나의 INSERT 문으로 저장
-        battleSubmissionBulkRepository.insertAll(
+        battleSubmissionRepository.insertAll(
                 participationInfo.getParticipationId(),
-                submissionRows
+                battleCaseIds.get(0),
+                submittedOutputs.get(0),
+                battleCaseIds.get(1),
+                submittedOutputs.get(1),
+                battleCaseIds.get(2),
+                submittedOutputs.get(2)
         );
 
         // 아웃 박스 테이블 저장

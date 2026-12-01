@@ -110,6 +110,7 @@ class BattleGradingIntegrationTest {
 
     private Long participationId;
     private Long submissionId;
+    private List<Long> submissionIds;
     private Long battleId;
 
     @BeforeEach
@@ -130,23 +131,29 @@ class BattleGradingIntegrationTest {
                     "grading worker integration battle",
                     "lease and stale worker integration test"));
             battleId = battle.getBattleId();
-            BattleCase battleCase = battleCaseRepository.save(new BattleCase(
-                    battle,
-                    "1 2",
-                    "3",
-                    1));
-
             BattleParticipation participation = new BattleParticipation(battle.getBattleId(), user);
             participation.markSubmit(Instant.now(clock));
             participation = participationRepository.save(participation);
 
-            BattleSubmission submission = submissionRepository.save(new BattleSubmission(
-                    participation,
-                    battleCase,
-                    "3"));
+            submissionIds = new java.util.ArrayList<>();
+
+            for (int displayOrder = 1; displayOrder <= 3; displayOrder++) {
+                BattleCase battleCase = battleCaseRepository.save(new BattleCase(
+                        battle,
+                        "1 2",
+                        "3",
+                        displayOrder));
+
+                BattleSubmission submission = submissionRepository.save(new BattleSubmission(
+                        participation,
+                        battleCase,
+                        "3"));
+
+                submissionIds.add(submission.getBattleSubmissionId());
+            }
 
             participationId = participation.getParticipationId();
-            submissionId = submission.getBattleSubmissionId();
+            submissionId = submissionIds.get(0);
         });
     }
 
@@ -246,7 +253,7 @@ class BattleGradingIntegrationTest {
         boolean saved = battleResultSaveService.saveGradedResult(
                 participationId,
                 staleClaim.leaseToken(),
-                List.of(new GradingResult(submissionId, true)));
+                correctGradingResults());
 
         //then: 저장이 거부되고 현재 워커의 임대 상태와 미채점 결과가 유지
         BattleParticipation participation = findParticipation();
@@ -353,6 +360,37 @@ class BattleGradingIntegrationTest {
     }
 
     @Test
+    void battleSubmissionRepositoryCanInsertThreeAnswersAtOnce() {
+        transactionTemplate.executeWithoutResult(status -> {
+            User user = userRepository.save(new User("bulk-insert-user", null));
+            DailyBattle battle = dailyBattleRepository.findById(battleId).orElseThrow();
+            List<BattleCase> battleCases =
+                    battleCaseRepository.findByDailyBattle_BattleIdOrderByDisplayOrderAsc(battleId);
+
+            BattleParticipation participation =
+                    participationRepository.save(new BattleParticipation(battleId, user));
+
+            int insertedCount = submissionRepository.insertAll(
+                    participation.getParticipationId(),
+                    battleCases.get(0).getCaseId(),
+                    "answer-1",
+                    battleCases.get(1).getCaseId(),
+                    "answer-2",
+                    battleCases.get(2).getCaseId(),
+                    "answer-3"
+            );
+
+            List<BattleSubmission> insertedSubmissions =
+                    submissionRepository.findByParticipation_participationId(
+                            participation.getParticipationId()
+                    );
+
+            assertThat(insertedCount).isEqualTo(3);
+            assertThat(insertedSubmissions).hasSize(3);
+        });
+    }
+
+    @Test
     void battleGradeCanUseLazyBattleCaseIdWithoutAnOuterTransaction() {
         //given: 테스트 메서드에는 외부 트랜잭션이 없고 BattleCase 연관관계는 초기화되지 않은 상태
         BattleSubmission detachedSubmission = findSubmission();
@@ -447,7 +485,7 @@ class BattleGradingIntegrationTest {
                 boolean saved = battleResultSaveService.saveGradedResult(
                         participationId,
                         previousClaim.leaseToken(),
-                        List.of(new GradingResult(submissionId, true)));
+                        correctGradingResults());
 
                 //given: 외부 트랜잭션을 유지해 참여 행의 비관적 락을 잡은 상태로 대기
                 resultSavedWhileLockHeld.countDown();
@@ -552,7 +590,7 @@ class BattleGradingIntegrationTest {
         boolean saved = battleResultSaveService.saveGradedResult(
                 participationId,
                 currentClaim.leaseToken(),
-                List.of(new GradingResult(submissionId, true)));
+                correctGradingResults());
 
         //then: 토큰 소유권이 바뀌지 않았으므로 결과 저장에 성공
         BattleParticipation participation = findParticipation();
@@ -584,6 +622,12 @@ class BattleGradingIntegrationTest {
 
     private BattleSubmission findSubmission() {
         return submissionRepository.findById(submissionId).orElseThrow();
+    }
+
+    private List<GradingResult> correctGradingResults() {
+        return submissionIds.stream()
+                .map(id -> new GradingResult(id, true))
+                .toList();
     }
 
     private void printTestResult(String scenario, String... details) {
