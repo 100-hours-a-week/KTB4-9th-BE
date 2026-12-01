@@ -32,7 +32,7 @@ public class BattleGradingWorker {
 
         // 선점한 작업으로 채점 진행
         try {
-            battleGradingService.battleGrade(participationId, leaseToken);
+            battleGradingService.battleGrade(participationId, battleId, leaseToken);
 
         } catch (Exception e) {
             // 3. 채점 실패 상태 저장 (트랜잭션 3)

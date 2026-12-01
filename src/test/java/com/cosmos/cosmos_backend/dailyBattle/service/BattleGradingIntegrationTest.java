@@ -18,6 +18,7 @@ import com.cosmos.cosmos_backend.dailyBattle.repository.BattleParticipationRepos
 import com.cosmos.cosmos_backend.dailyBattle.repository.BattleSubmissionRepository;
 import com.cosmos.cosmos_backend.dailyBattle.repository.DailyBattleRepository;
 import com.cosmos.cosmos_backend.global.config.JpaConfig;
+import com.cosmos.cosmos_backend.global.config.CacheConfig;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -61,7 +62,9 @@ import org.testcontainers.mysql.MySQLContainer;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({
         BattleGradingService.class,
+        BattleGradingAnswerCacheService.class,
         BattleResultSaveService.class,
+        CacheConfig.class,
         JpaConfig.class,
         BattleGradingIntegrationTest.TestSupportConfig.class
 })
@@ -330,6 +333,7 @@ class BattleGradingIntegrationTest {
         //when: 현재 워커가 실제 채점과 결과 저장을 수행
         battleGradingService.battleGrade(
                 participationId,
+                battleId,
                 claim.leaseToken());
 
         //then: 참여와 개별 답안이 모두 채점 완료 상태로 저장
@@ -362,6 +366,7 @@ class BattleGradingIntegrationTest {
         GradingPreempt claim = battleGradingService.preemptSubmission(battleId).orElseThrow();
         assertThatCode(() -> battleGradingService.battleGrade(
                 participationId,
+                battleId,
                 claim.leaseToken()))
                 .doesNotThrowAnyException();
 

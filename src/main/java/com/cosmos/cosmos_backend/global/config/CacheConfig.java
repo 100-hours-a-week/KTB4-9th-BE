@@ -49,4 +49,20 @@ public class CacheConfig {
         return battleSubmissionInfoCacheManager;
     }
 
+    // 배틀 채점 정답 전용 로컬 캐시
+    @Bean
+    public CacheManager battleGradingCacheManager() {
+
+        CaffeineCacheManager battleGradingAnswerCacheManager = new CaffeineCacheManager("battleGradingAnswers");
+
+        battleGradingAnswerCacheManager.setCaffeine(
+                Caffeine.newBuilder()
+                        .maximumSize(1)
+                        .expireAfterWrite(30, TimeUnit.MINUTES)
+                        .recordStats()
+        );
+
+        return battleGradingAnswerCacheManager;
+    }
+
 }

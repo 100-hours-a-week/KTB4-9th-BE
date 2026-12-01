@@ -6,7 +6,6 @@ import com.cosmos.cosmos_backend.dailyBattle.domain.GradingPreempt;
 import com.cosmos.cosmos_backend.dailyBattle.domain.GradingResult;
 import com.cosmos.cosmos_backend.dailyBattle.domain.ParticipationStatus;
 import com.cosmos.cosmos_backend.dailyBattle.domain.entity.*;
-import com.cosmos.cosmos_backend.dailyBattle.repository.BattleCaseRepository;
 import com.cosmos.cosmos_backend.dailyBattle.repository.BattleParticipationRepository;
 import com.cosmos.cosmos_backend.dailyBattle.repository.BattleSubmissionRepository;
 import jakarta.transaction.Transactional;
@@ -31,7 +30,7 @@ public class BattleGradingService {
 
     private final BattleSubmissionRepository battleSubmissionRepository;
 
-    private final BattleCaseRepository battleCaseRepository;
+    private final BattleGradingAnswerCacheService battleGradingAnswerCacheService;
 
     private final BattleResultSaveService battleResultSaveService;
 
@@ -88,7 +87,7 @@ public class BattleGradingService {
     }
 
     // 채점 메소드
-    public void battleGrade(Long participationId, UUID leaseToken) {
+    public void battleGrade(Long participationId, Long battleId, UUID leaseToken) {
 
         // 부하테스트를 위한 Consumer 채점 내부 구간 측정 시작
         long gradingDetailStartedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
@@ -96,25 +95,11 @@ public class BattleGradingService {
         // 유저 제출 정보 가져오기
         List<BattleSubmission> userSubmissions = battleSubmissionRepository.findByParticipation_participationId(participationId);
 
-        // TODO : 이부분 캐시로 빼도 괜찮을듯
-        // 제출 정보에서 BattleCase id 리스트 추출
-        List<Long> caseIds = new ArrayList<>();
-
-        for (BattleSubmission battleSubmission : userSubmissions) {
-            caseIds.add(battleSubmission.getBattleCase().getCaseId());
-        }
-
         long submissionReadCompletedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
 
-        // BattleCase 리스트로 한 번에 조회
-        List<BattleCase> battleCases = battleCaseRepository.findAllByCaseIds(caseIds);
-
-        // 정답 map에 담기
-        Map<Long, BattleCase> answerMap =  new HashMap<>();
-
-        for(BattleCase battleCase : battleCases){
-            answerMap.put(battleCase.getCaseId(), battleCase);
-        }
+        // 배틀 id로 정답 map 조회
+        Map<Long, String> expectedOutputByCaseId =
+                battleGradingAnswerCacheService.getExpectedOutputByCaseId(battleId);
 
         long caseReadCompletedAtNanos = loadTestMetricsEnabled ? System.nanoTime() : 0L;
 
@@ -122,16 +107,16 @@ public class BattleGradingService {
         List<GradingResult> gradingResults = new ArrayList<>();
 
         for(BattleSubmission battleSubmission : userSubmissions){
-            BattleCase battleCase = answerMap.get(battleSubmission.getBattleCase().getCaseId());
+            String expectedOutput = expectedOutputByCaseId.get(battleSubmission.getBattleCase().getCaseId());
 
             // 정답 데이터가 없으면 채점 불가능
-            if (battleCase == null) {
+            if (expectedOutput == null) {
                 throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "Battle_Case_not_found");
             }
 
             GradingResult gradingResult;
 
-            if(Objects.equals(battleCase.getExpectedOutput(), battleSubmission.getSubmittedOutput())){
+            if(Objects.equals(expectedOutput, battleSubmission.getSubmittedOutput())){
                 gradingResult = new GradingResult(battleSubmission.getBattleSubmissionId(), true);
                 gradingResults.add(gradingResult);
             } else {
