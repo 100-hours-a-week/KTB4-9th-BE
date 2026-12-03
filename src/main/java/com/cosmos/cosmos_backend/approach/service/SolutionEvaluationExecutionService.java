@@ -119,14 +119,20 @@ public class SolutionEvaluationExecutionService {
         applySuccess(message.taskId(), task, keywords, toResult(message));
     }
 
-    /** 반영을 여러 번 시도해도 안 될 때 최종 실패(INTERNAL_ERROR)로 기록. 이미 끝났으면 무시. */
+    /** 결과 없이 끝내야 하는 작업을 FAILED로 기록. 이미 끝난 작업이면 무시. */
     @Transactional
-    public void recordInternalError(Long taskId, String reason) {
+    public void recordFailure(Long taskId, EvaluationFailureCode code, String reason) {
         SolutionEvaluationTask task = lockTask(taskId);
         if (task.isFinished()) {
             return;
         }
-        failTask(task, EvaluationFailureCode.INTERNAL_ERROR, reason);
+        failTask(task, code, reason);
+    }
+
+    /** 반영을 여러 번 시도해도 안 될 때 최종 실패(INTERNAL_ERROR)로 기록. */
+    @Transactional
+    public void recordInternalError(Long taskId, String reason) {
+        recordFailure(taskId, EvaluationFailureCode.INTERNAL_ERROR, reason);
     }
 
     // 성공 결과를 반영: 제출 저장, 첫 정답 보상, 작업 SUCCEEDED, 완료 알림 (호출하는 쪽의 트랜잭션 안에서 실행)
