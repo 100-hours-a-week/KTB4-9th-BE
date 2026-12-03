@@ -2,13 +2,13 @@ package com.cosmos.cosmos_backend.dailyBattle.scheduler;
 
 import com.cosmos.cosmos_backend.common.exception.BusinessException;
 import com.cosmos.cosmos_backend.dailyBattle.domain.ParticipationStatus;
-import com.cosmos.cosmos_backend.dailyBattle.metrics.BattleMetrics;
 import com.cosmos.cosmos_backend.dailyBattle.repository.BattleParticipationRepository;
 import com.cosmos.cosmos_backend.dailyBattle.repository.DailyBattleRepository;
 import com.cosmos.cosmos_backend.dailyBattle.service.BattleResultService;
 import com.cosmos.cosmos_backend.dailyBattle.service.DailyBattleService;
 import com.cosmos.cosmos_backend.dailyBattle.worker.BattleGradingWorker;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
@@ -23,6 +23,11 @@ import java.util.concurrent.ScheduledFuture;
 
 @Component
 @RequiredArgsConstructor
+@ConditionalOnProperty(
+        prefix = "app.legacy-db-worker",
+        name = "enabled",
+        havingValue = "true"
+)
 public class BattleWorkerScheduler {
 
     private final BattleResultService battleResultService;
@@ -39,15 +44,13 @@ public class BattleWorkerScheduler {
 
     private final BattleGradingWorker battleGradingWorker;
 
-    // 부하테스트를 위한 메트릭
-    private final BattleMetrics battleMetrics;
-
-    // 부하테스트를 위한 메트릭
     private final BattleSchedule battleSchedule;
 
     private List<ScheduledFuture<?>> workerTasks = new ArrayList<>();
 
     private ScheduledFuture<?> recheckTask;
+
+    private final BattleTimeoutScheduler battleTimeoutScheduler;
 
     // 설정된 배틀 시작 시각에 채점 워커 시작
     @Scheduled(cron = "#{@battleSchedule.openCron()}", zone = "Asia/Seoul")
@@ -67,11 +70,6 @@ public class BattleWorkerScheduler {
                         HttpStatus.NOT_FOUND, "today_battle_not_exist"
                 ));
 
-        // 새 배틀의 첫 워커를 시작할 때만 메트릭 초기화
-        if (workerTasks.isEmpty()) {
-            battleMetrics.resetBattleRun();
-        }
-
         //필요한 워커 수 계산 (최대 2개)
         int neededWorkers = 2 - workerTasks.size();
 
@@ -86,8 +84,6 @@ public class BattleWorkerScheduler {
             workerTasks.add(task);
         }
 
-        // 부하테스트를 위한 메트릭
-        battleMetrics.setActiveWorkers(workerTasks.size());
     }
 
     // worker 종료
@@ -98,16 +94,11 @@ public class BattleWorkerScheduler {
         }
 
         workerTasks.clear();
-        // 부하테스트를 위한 메트릭
-        battleMetrics.setActiveWorkers(0);
     }
 
     // 설정된 결과 공개 시각에 실행할 결과 확정 메소드
     @Scheduled(cron = "#{@battleSchedule.resultCron()}", zone = "Asia/Seoul")
     public synchronized void finalizeBattle() {
-
-        // 부하테스트를 위한 메트릭
-        battleMetrics.recordFinalizeAttempt();
 
         LocalDate today = LocalDate.now(clock);
 
@@ -126,7 +117,6 @@ public class BattleWorkerScheduler {
 
             return;
         }
-
 
         // 1. 남아 있는 채점 작업 확인 (제출 상태, 채점 중 상태 있는지 확인)
         Boolean existRemainedGrading = battleParticipationRepository.existsByDailyBattleIdAndParticipationStatusIn(
@@ -151,18 +141,7 @@ public class BattleWorkerScheduler {
         // 3. 모든 채점 완료 → 결과 공개 상태 저장
         LocalDateTime publishedAt = LocalDateTime.now(clock);
 
-        int resultPublishedSuccess = battleResultService.battleResultPublished(todayBattleId, publishedAt);
-
-        if(resultPublishedSuccess == 1){
-            // 부하테스트를 위한 메트릭
-            battleMetrics.recordResultPublished(
-                    today.atTime(battleSchedule.resultTime())
-                            .atZone(ZoneId.of("Asia/Seoul"))
-                            .toInstant(),
-                    publishedAt.atZone(ZoneId.of("Asia/Seoul")).toInstant()
-            );
-
-        }
+        battleResultService.battleResultPublished(todayBattleId, publishedAt);
 
         // 4. 남은 채점 없으면 worker들 종료
         stopGradingWorker();
@@ -174,19 +153,6 @@ public class BattleWorkerScheduler {
     }
 
 
-    // 설정된 제출 마감 시각에 미제출 참여자 타임아웃 처리
-    @Scheduled(cron = "#{@battleSchedule.submissionDeadlineCron()}", zone = "Asia/Seoul")
-    public void timeoutBattle() {
-
-        LocalDate today = LocalDate.now(clock);
-
-        Long battleId = dailyBattleRepository.findIdByBattleDate(today)
-                .orElseThrow(() -> new BusinessException(
-                        HttpStatus.NOT_FOUND, "today_battle_not_exist"
-                ));
-
-        dailyBattleService.timeoutInProgress(battleId);
-    }
 
     //서버 다운시 복구 로직
     @EventListener(ApplicationReadyEvent.class)
@@ -210,7 +176,7 @@ public class BattleWorkerScheduler {
 
         // 4. 제출 마감 시각이 지났다면 타임아웃 복구
         if (!now.isBefore(battleSchedule.submissionDeadline())) {
-            timeoutBattle();
+            battleTimeoutScheduler.timeoutBattle();
         }
 
         // 5. 채점 워커 복구
