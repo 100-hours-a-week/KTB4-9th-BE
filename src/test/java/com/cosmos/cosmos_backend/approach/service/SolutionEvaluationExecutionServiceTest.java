@@ -688,4 +688,37 @@ class SolutionEvaluationExecutionServiceTest {
         assertThat(task.getErrorCode()).isEqualTo("AI_SERVER_UNAVAILABLE");
         verifyNoInteractions(notificationService);
     }
+
+    @Test
+    void recordFailure_failsTaskWithGivenCode_andNotifies() {
+        // Given
+        SolutionEvaluationTask task = processingTask(Category.ARRAY);
+        ReflectionTestUtils.setField(task, "id", 5L);
+        when(taskRepository.findForUpdateById(5L)).thenReturn(Optional.of(task));
+        when(problemRepository.findById(1L)).thenReturn(Optional.of(problem("ARRAY")));
+
+        // When
+        service.recordFailure(5L, EvaluationFailureCode.AI_REQUEST_REJECTED, "request_rejected");
+
+        // Then
+        assertThat(task.getStatus()).isEqualTo(EvaluationTaskStatus.FAILED);
+        assertThat(task.getErrorCode()).isEqualTo("AI_REQUEST_REJECTED");
+        assertThat(task.getErrorMessage()).isEqualTo("request_rejected");
+        verify(notificationService).createEvaluationNotification(10L, 1L, 5L, NotificationType.NL_EVALUATION_FAILED, "제목");
+    }
+
+    @Test
+    void recordFailure_doesNothing_whenTaskAlreadyFinished() {
+        // Given
+        SolutionEvaluationTask task = processingTask(Category.ARRAY);
+        task.markFailed("INTERNAL_ERROR", "실패", NOW);
+        when(taskRepository.findForUpdateById(5L)).thenReturn(Optional.of(task));
+
+        // When
+        service.recordFailure(5L, EvaluationFailureCode.AI_SERVER_UNAVAILABLE, "request_expired");
+
+        // Then
+        assertThat(task.getErrorCode()).isEqualTo("INTERNAL_ERROR");
+        verifyNoInteractions(notificationService);
+    }
 }
