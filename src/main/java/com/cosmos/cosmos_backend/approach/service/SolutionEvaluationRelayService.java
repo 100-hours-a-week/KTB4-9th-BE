@@ -75,10 +75,34 @@ public class SolutionEvaluationRelayService {
             return;
         }
 
-        // 2. 실패 처리
-        task.markFailed(EvaluationFailureCode.AI_SERVER_UNAVAILABLE.name(), "publish_failed", now);
+        // 2. 실패 처리하고 알림을 만듦
+        failAndNotify(task, "publish_failed", now);
+    }
 
-        // 3. 실패 알림을 만듦 (같은 트랜잭션)
+    /** PROCESSING이 된 지 제한 시간이 지났는데 결과가 없는 작업의 id 목록. */
+    @Transactional(readOnly = true)
+    public List<Long> findExpiredProcessingIds() {
+        return taskRepository.findStuckIds(now().minus(properties.processingFailAfter()));
+    }
+
+    /** 제한 시간이 지난 PROCESSING 작업 1건을 실패 처리. 작업마다 별도 트랜잭션. */
+    @Transactional
+    public void failExpiredProcessing(Long taskId) {
+        // 1. 작업을 잠그고, 그 사이 결과가 반영되었거나 아직 제한 시간 안이면 건드리지 않음
+        SolutionEvaluationTask task = lockTask(taskId);
+        LocalDateTime now = now();
+        if (task.getStatus() != EvaluationTaskStatus.PROCESSING
+                || !task.getStartedAt().isBefore(now.minus(properties.processingFailAfter()))) {
+            return;
+        }
+
+        // 2. 실패 처리하고 알림을 만듦
+        failAndNotify(task, "result_timeout", now);
+    }
+
+    // 작업을 FAILED(AI_SERVER_UNAVAILABLE)로 바꾸고 실패 알림을 만듦 (호출하는 쪽의 트랜잭션 안에서 실행)
+    private void failAndNotify(SolutionEvaluationTask task, String reason, LocalDateTime now) {
+        task.markFailed(EvaluationFailureCode.AI_SERVER_UNAVAILABLE.name(), reason, now);
         Problem problem = problemRepository.findById(task.getProblemId())
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "problem_not_found"));
         notificationService.createEvaluationNotification(

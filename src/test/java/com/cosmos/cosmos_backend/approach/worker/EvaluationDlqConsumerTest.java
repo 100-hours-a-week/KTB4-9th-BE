@@ -44,7 +44,7 @@ class EvaluationDlqConsumerTest {
     void setUp() {
         EvaluationMqProperties properties = new EvaluationMqProperties(
                 true, "evaluation.request", "evaluation.result", "evaluation.request.dlq", Duration.ofMinutes(5),
-                Duration.ofSeconds(10), Duration.ofMinutes(2), Duration.ofSeconds(1), 50, Duration.ofSeconds(5), 2, 10, 3);
+                Duration.ofSeconds(10), Duration.ofMinutes(2), Duration.ofSeconds(1), 50, Duration.ofSeconds(5), 2, 10, 3, Duration.ofMinutes(7), Duration.ofSeconds(30));
         consumer = new EvaluationDlqConsumer(executionService, properties);
     }
 

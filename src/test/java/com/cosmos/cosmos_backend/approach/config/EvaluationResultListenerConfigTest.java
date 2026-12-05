@@ -25,7 +25,7 @@ class EvaluationResultListenerConfigTest {
             return new EvaluationMqProperties(
                     true, "evaluation.request", "evaluation.result", "evaluation.request.dlq",
                     java.time.Duration.ofMinutes(5), java.time.Duration.ofSeconds(10), java.time.Duration.ofMinutes(2),
-                    java.time.Duration.ofSeconds(1), 50, java.time.Duration.ofSeconds(5), 4, 7, 3);
+                    java.time.Duration.ofSeconds(1), 50, java.time.Duration.ofSeconds(5), 4, 7, 3, java.time.Duration.ofMinutes(7), java.time.Duration.ofSeconds(30));
         }
     }
 
