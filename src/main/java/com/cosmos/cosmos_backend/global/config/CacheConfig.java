@@ -31,6 +31,7 @@ public class CacheConfig implements CachingConfigurer {
         this.meterRegistry = meterRegistry;
     }
 
+    @Bean("problemCacheErrorHandler")
     @Override
     public CacheErrorHandler errorHandler() {
         return new ProblemCacheErrorHandler(meterRegistry.getIfAvailable(() -> Metrics.globalRegistry));
