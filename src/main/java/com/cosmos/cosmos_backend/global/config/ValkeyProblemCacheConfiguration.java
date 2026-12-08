@@ -23,10 +23,13 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "app.problem-cache", name = "enabled", havingValue = "true")
 class ValkeyProblemCacheConfiguration {
+
+    private static final Duration BATTLE_PROBLEM_TTL = Duration.ofMinutes(30);
 
     @Bean(defaultCandidate = false)
     LettuceConnectionFactory problemCacheConnectionFactory(
@@ -48,7 +51,12 @@ class ValkeyProblemCacheConfiguration {
 
     @Bean("problemReadCacheManager")
     RedisCacheManager problemReadCacheManager(
-            @Qualifier("problemCacheConnectionFactory") LettuceConnectionFactory connectionFactory) {
+            @Qualifier("problemCacheConnectionFactory") LettuceConnectionFactory connectionFactory,
+            @Value("${app.problem-cache.battle.ttl-jitter-seconds:180}") long battleTtlJitterSeconds) {
+        if (battleTtlJitterSeconds < 0 || battleTtlJitterSeconds >= BATTLE_PROBLEM_TTL.toSeconds()) {
+            throw new IllegalArgumentException("battle problem TTL jitter must be in [0, 1800) seconds");
+        }
+        long jitterMillis = Duration.ofSeconds(battleTtlJitterSeconds).toMillis();
         JsonMapper mapper = JsonMapper.builder().findAndAddModules().build();
         var defaults = RedisCacheConfiguration.defaultCacheConfig()
                 .prefixCacheNameWith("cosmos:problem-read:v1:")
@@ -58,7 +66,9 @@ class ValkeyProblemCacheConfiguration {
                 .withInitialCacheConfigurations(Map.of(
                         "dailyProblems", cache(defaults, mapper, DailyProblemResponseDto.class, Duration.ofHours(4)),
                         "currentBattleIds", cache(defaults, mapper, BattleIds.class, Duration.ofMinutes(1)),
-                        "battleProblem", cache(defaults, mapper, BattleProblem.class, Duration.ofMinutes(30))))
+                        "battleProblem", cache(defaults, mapper, BattleProblem.class, BATTLE_PROBLEM_TTL)
+                                .entryTtl((key, value) -> BATTLE_PROBLEM_TTL.plusMillis(
+                                        ThreadLocalRandom.current().nextLong(-jitterMillis, jitterMillis + 1)))))
                 .disableCreateOnMissingCache()
                 .enableStatistics()
                 .build();

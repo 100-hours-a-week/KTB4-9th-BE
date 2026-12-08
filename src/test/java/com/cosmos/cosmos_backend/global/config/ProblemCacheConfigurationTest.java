@@ -14,8 +14,10 @@ import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.serializer.SerializationException;
 import org.springframework.test.context.support.TestPropertySourceUtils;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -60,6 +62,31 @@ class ProblemCacheConfigurationTest {
                 assertThat(c.getTtlFunction().getTimeToLive(new byte[0], new byte[0])).isPositive();
                 assertThat(c.getKeyPrefixFor("example")).isEqualTo("cosmos:problem-read:v1:example::");
             });
+        }
+    }
+
+    @Test
+    void onlyBattleProblemTtlVariesWithinTheConfiguredJitter() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context,
+                    "app.problem-cache.enabled=true",
+                    "app.problem-cache.cluster-node=cache.example.test:6379",
+                    "app.problem-cache.battle.ttl-jitter-seconds=180");
+            context.register(CacheConfig.class);
+            context.refresh();
+
+            var configs = context.getBean("problemReadCacheManager", RedisCacheManager.class)
+                    .getCacheConfigurations();
+            var battleTtl = configs.get("battleProblem").getTtlFunction();
+            var ttls = IntStream.range(0, 40)
+                    .mapToObj(id -> battleTtl.getTimeToLive("battle:" + id, "problem"))
+                    .toList();
+
+            assertThat(ttls).allSatisfy(ttl ->
+                    assertThat(ttl).isBetween(Duration.ofMinutes(27), Duration.ofMinutes(33)));
+            assertThat(ttls.stream().distinct().count()).isGreaterThan(1);
+            assertThat(configs.get("currentBattleIds").getTtlFunction().getTimeToLive("day", "ids"))
+                    .isEqualTo(Duration.ofMinutes(1));
         }
     }
 

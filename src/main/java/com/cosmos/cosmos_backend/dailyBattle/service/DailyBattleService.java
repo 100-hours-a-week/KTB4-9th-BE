@@ -1,6 +1,5 @@
 package com.cosmos.cosmos_backend.dailyBattle.service;
 
-import com.cosmos.cosmos_backend.auth.domain.entity.User;
 import com.cosmos.cosmos_backend.auth.repository.UserRepository;
 import com.cosmos.cosmos_backend.common.exception.BusinessException;
 import com.cosmos.cosmos_backend.dailyBattle.domain.BattleAnswerPayload;
@@ -43,6 +42,8 @@ public class DailyBattleService {
     private final OutboxEventRepository outboxEventRepository;
 
     private final BattleProblemReadService battleProblemReadService;
+
+    private final BattleParticipationStore battleParticipationStore;
 
     @Transactional
     @CacheEvict(
@@ -88,30 +89,16 @@ public class DailyBattleService {
     }
 
     // 배틀 참여 메소드
-    @Transactional
-    public BattleParticipationResponseDto battleParticipation(Long battleId, Long userId){
+    public BattleParticipationResponseDto battleParticipation(Long battleId, Long userId) {
+        if (!userRepository.existsById(userId)) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "User_Not_Found");
+        }
 
-        // user 정보 있는지 확인
-        // 유저 없을때 예외처리
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "User_Not_Found"));
-
-        // 배틀 정보 불러오기
         var battleInfo = battleProblemReadService.getBattleProblem(battleId);
-
-        // 참여 가능 날짜, 시간 검증
         battleTimeCheck(clock.instant());
         battleDateCheck(clock.instant(), battleInfo.date());
 
-        // 기존 참여 정보 조회
-        BattleParticipation participationInfo =
-                battleParticipationCheck(battleId, user.getId());
-
-        // 최초 참여라면 새 참여 기록 생성, 기존 참여 기록이 있다면 그대로 사용
-        if (participationInfo == null) {
-            participationInfo = new BattleParticipation(battleId, user);
-            participationInfo = battleParticipationRepository.save(participationInfo);
-        }
+        var participationStatus = battleParticipationStore.findOrCreate(battleId, userId);
 
         // 남은 시간 계산 (마감이 KST 기준 시각이라 현재 시각도 KST로 계산)
         LocalDateTime now = LocalDateTime.now(clock);
@@ -132,7 +119,7 @@ public class DailyBattleService {
                 battleInfo.date(),
                 battleInfo.title(),
                 battleInfo.content(),
-                participationInfo.getParticipationStatus(),
+                participationStatus,
                 remainedTimeSecond,
                 battleInfo.examples()
         );

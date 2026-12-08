@@ -38,6 +38,12 @@ spring:
 app:
   worker:
     enabled: ${APP_WORKER_ENABLED:false}
+  problem-cache:
+    battle:
+      soft-ttl-seconds: ${BATTLE_PROBLEM_CACHE_SOFT_TTL_SECONDS:300}
+      hard-ttl-seconds: ${BATTLE_PROBLEM_CACHE_HARD_TTL_SECONDS:1800}
+      ttl-jitter-seconds: ${BATTLE_PROBLEM_CACHE_TTL_JITTER_SECONDS:180}
+      db-concurrency: ${BATTLE_PROBLEM_CACHE_DB_CONCURRENCY:4}
 
 
 battle:
