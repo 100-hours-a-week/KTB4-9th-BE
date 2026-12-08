@@ -1,11 +1,20 @@
 package com.cosmos.cosmos_backend.global.config;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Metrics;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.cache.interceptor.CacheErrorHandler;
+import org.springframework.cache.support.CompositeCacheManager;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 
 import java.util.List;
@@ -13,7 +22,27 @@ import java.util.concurrent.TimeUnit;
 
 @Configuration
 @EnableCaching
-public class CacheConfig {
+@Import(ValkeyProblemCacheConfiguration.class)
+public class CacheConfig implements CachingConfigurer {
+
+    private final ObjectProvider<MeterRegistry> meterRegistry;
+
+    public CacheConfig(ObjectProvider<MeterRegistry> meterRegistry) {
+        this.meterRegistry = meterRegistry;
+    }
+
+    @Override
+    public CacheErrorHandler errorHandler() {
+        return new ProblemCacheErrorHandler(meterRegistry.getIfAvailable(() -> Metrics.globalRegistry));
+    }
+
+    @Bean("problemReadCacheManager")
+    @ConditionalOnProperty(prefix = "app.problem-cache", name = "enabled", havingValue = "false", matchIfMissing = true)
+    CacheManager localProblemReadCacheManager(@Qualifier("caffeineCacheManager") CacheManager local) {
+        var manager = new CompositeCacheManager(local);
+        manager.setFallbackToNoOpCache(true);
+        return manager;
+    }
 
     // 카페인 캐시 매니저
     @Bean

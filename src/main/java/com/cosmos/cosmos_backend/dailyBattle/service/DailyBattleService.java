@@ -42,6 +42,8 @@ public class DailyBattleService {
 
     private final OutboxEventRepository outboxEventRepository;
 
+    private final BattleProblemReadService battleProblemReadService;
+
     @Transactional
     @CacheEvict(
             cacheManager = "battleSubmissionCacheManager",
@@ -78,39 +80,11 @@ public class DailyBattleService {
         return saving_problem.getBattleId();
     }
 
-    // 오늘 배틀 정보 조회
-    @Transactional(readOnly = true)
+    // 서버 시각은 요청 시점에 계산한다.
     public CurrentDailyBattleResponseDto getCurrentDailyBattle() {
-
         LocalDateTime now = LocalDateTime.now(clock);
-
-        LocalDate todayDate = now.toLocalDate();
-
-        Long yesterdayBattleId = null;
-        Long todayBattleId = null;
-
-        Optional<DailyBattle> yesterdayBattle =
-                dailyBattleRepository.findByBattleDate(todayDate.minusDays(1));
-
-        if (yesterdayBattle.isPresent()) {
-            yesterdayBattleId = yesterdayBattle.get().getBattleId();
-        }
-
-        Optional<DailyBattle> todayBattle =
-                dailyBattleRepository.findByBattleDate(todayDate);
-
-        if (todayBattle.isPresent()) {
-            todayBattleId = todayBattle.get().getBattleId();
-        }
-
-        CurrentDailyBattleResponseDto currentDailyBattleResponse =
-                new CurrentDailyBattleResponseDto(
-                        now,
-                        todayBattleId,
-                        yesterdayBattleId
-                );
-
-        return currentDailyBattleResponse;
+        var battleIds = battleProblemReadService.getCurrentBattleIds(now.toLocalDate());
+        return new CurrentDailyBattleResponseDto(now, battleIds.todayId(), battleIds.yesterdayId());
     }
 
     // 배틀 참여 메소드
@@ -123,11 +97,11 @@ public class DailyBattleService {
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "User_Not_Found"));
 
         // 배틀 정보 불러오기
-        DailyBattle battleInfo = battleValidCheck(battleId);
+        var battleInfo = battleProblemReadService.getBattleProblem(battleId);
 
         // 참여 가능 날짜, 시간 검증
         battleTimeCheck(clock.instant());
-        battleDateCheck(clock.instant(), battleInfo.getBattleDate());
+        battleDateCheck(clock.instant(), battleInfo.date());
 
         // 기존 참여 정보 조회
         BattleParticipation participationInfo =
@@ -139,27 +113,10 @@ public class DailyBattleService {
             participationInfo = battleParticipationRepository.save(participationInfo);
         }
 
-        String title = battleInfo.getTitle();
-        String content = battleInfo.getContent();
-
-        // 배틀 케이스 정보 불러오기 (인풋, 순서)
-        List<BattleCase> battleCaseList = battleCaseRepository.findByDailyBattle_BattleIdOrderByDisplayOrderAsc(battleId);
-
-        // 배틀 케이스 응답 dto 만들기
-        List<BattleCaseResponseDto>  battleCaseResponseList = new ArrayList<>();
-
-        for (BattleCase battleCase : battleCaseList){
-            String input = battleCase.getInput();
-            Integer displayOrder = battleCase.getDisplayOrder();
-
-            BattleCaseResponseDto battleCases = new BattleCaseResponseDto(input, displayOrder);
-            battleCaseResponseList.add(battleCases);
-        }
-
         // 남은 시간 계산 (마감이 KST 기준 시각이라 현재 시각도 KST로 계산)
         LocalDateTime now = LocalDateTime.now(clock);
 
-        LocalDateTime battleEndTime = battleInfo.getBattleDate()
+        LocalDateTime battleEndTime = battleInfo.date()
                 .atTime(battleSchedule.resultTime());
 
         Long remainedTimeSecond = Math.max(
@@ -169,15 +126,15 @@ public class DailyBattleService {
 
         // 새로운 배틀 참여 응답 dto 만들기
         BattleParticipationResponseDto battleParticipationResponseDto = new BattleParticipationResponseDto(
-                battleInfo.getCategory(),
+                battleInfo.category(),
                 battleId,
                 userId,
-                battleInfo.getBattleDate(),
-                title,
-                content,
+                battleInfo.date(),
+                battleInfo.title(),
+                battleInfo.content(),
                 participationInfo.getParticipationStatus(),
                 remainedTimeSecond,
-                battleCaseResponseList
+                battleInfo.examples()
         );
 
         //반환
@@ -368,18 +325,6 @@ public class DailyBattleService {
         }
 
     }
-
-    // 배틀 존재 확인
-    @Transactional(readOnly = true)
-    private DailyBattle battleValidCheck(Long battleId){
-
-        DailyBattle dailyBattle = dailyBattleRepository.findById(battleId).orElseThrow(
-                () -> new BusinessException(HttpStatus.NOT_FOUND, "Battle_not_found")
-        );
-
-        return dailyBattle;
-    }
-
 
     // 배틀 날짜 확인 (제출한 배틀이 오늘 것이 맞는지
     private void battleDateCheck(Instant receivedAt, LocalDate battleDate) {

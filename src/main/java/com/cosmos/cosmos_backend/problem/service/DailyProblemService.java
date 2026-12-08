@@ -56,11 +56,12 @@ public class DailyProblemService {
     }
 
     // 데일리 문제 조회 -> FE에서 처음 화면에서 조회
-    // 로컬 캐시 먼저 조회
+    // 공유 문제 캐시 먼저 조회
     @Cacheable(
-            cacheManager = "caffeineCacheManager",
+            cacheManager = "problemReadCacheManager",
             cacheNames = "dailyProblems",
-            key = "T(java.time.LocalDate).now(@clock)"
+            key = "T(java.time.LocalDate).now(@clock)",
+            unless = "#result.dailyProblem().isEmpty()"
     )
     public DailyProblemResponseDto getDailyProblems() {
 
