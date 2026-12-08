@@ -1,5 +1,6 @@
 package com.cosmos.cosmos_backend.approach.service;
 
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -54,7 +55,7 @@ class SolutionEvaluationRelayServiceTest {
         Clock fixedClock = Clock.fixed(Instant.parse("2026-10-19T03:30:00Z"), ZoneId.of("Asia/Seoul"));
         EvaluationMqProperties properties = new EvaluationMqProperties(
                 true, "evaluation.request", "evaluation.result", "evaluation.request.dlq", Duration.ofMinutes(5),
-                Duration.ofSeconds(10), Duration.ofMinutes(2), Duration.ofSeconds(1), 50, Duration.ofSeconds(5));
+                Duration.ofSeconds(10), Duration.ofMinutes(2), Duration.ofSeconds(1), 50, Duration.ofSeconds(5), 2, 10, 3, Duration.ofMinutes(7), Duration.ofSeconds(30));
         service = new SolutionEvaluationRelayService(taskRepository, problemRepository, notificationService, properties, fixedClock);
     }
 
@@ -180,5 +181,67 @@ class SolutionEvaluationRelayServiceTest {
 
         // When & Then
         assertThat(service.findExpiredPendingIds()).containsExactly(7L);
+    }
+
+    // 지정한 시각에 PROCESSING이 된 작업을 만듦
+    private SolutionEvaluationTask publishedTask(Long id, LocalDateTime startedAt) {
+        SolutionEvaluationTask task = pendingTask(id, startedAt.minusSeconds(1));
+        task.markPublished(startedAt);
+        return task;
+    }
+
+    @Test
+    void findExpiredProcessingIds_queriesTasksStartedBeforeSevenMinutesAgo() {
+        // Given
+        when(taskRepository.findStuckIds(NOW.minusMinutes(7))).thenReturn(List.of(1L));
+
+        // When & Then
+        assertThat(service.findExpiredProcessingIds()).containsExactly(1L);
+    }
+
+    @Test
+    void failExpiredProcessing_failsTaskAndNotifies_whenResultNeverArrived() {
+        // Given
+        SolutionEvaluationTask task = publishedTask(1L, NOW.minusMinutes(8));
+        when(taskRepository.findForUpdateById(1L)).thenReturn(Optional.of(task));
+        when(problemRepository.findById(1L)).thenReturn(Optional.of(problem()));
+
+        // When
+        service.failExpiredProcessing(1L);
+
+        // Then
+        assertThat(task.getStatus()).isEqualTo(EvaluationTaskStatus.FAILED);
+        assertThat(task.getErrorCode()).isEqualTo("AI_SERVER_UNAVAILABLE");
+        assertThat(task.getErrorMessage()).isEqualTo("result_timeout");
+        verify(notificationService).createEvaluationNotification(10L, 1L, 1L, NotificationType.NL_EVALUATION_FAILED, "제목");
+    }
+
+    @Test
+    void failExpiredProcessing_doesNothing_whenStillWithinLimit() {
+        // Given
+        SolutionEvaluationTask task = publishedTask(1L, NOW.minusMinutes(6));
+        when(taskRepository.findForUpdateById(1L)).thenReturn(Optional.of(task));
+
+        // When
+        service.failExpiredProcessing(1L);
+
+        // Then
+        assertThat(task.getStatus()).isEqualTo(EvaluationTaskStatus.PROCESSING);
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void failExpiredProcessing_doesNothing_whenResultArrivedMeanwhile() {
+        // Given
+        SolutionEvaluationTask task = publishedTask(1L, NOW.minusMinutes(8));
+        task.markSucceeded(501L, NOW.minusSeconds(1));
+        when(taskRepository.findForUpdateById(1L)).thenReturn(Optional.of(task));
+
+        // When
+        service.failExpiredProcessing(1L);
+
+        // Then
+        assertThat(task.getStatus()).isEqualTo(EvaluationTaskStatus.SUCCEEDED);
+        verifyNoInteractions(notificationService);
     }
 }
